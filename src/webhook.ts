@@ -5,6 +5,7 @@ import {
   logCommentEvent,
   stringValue,
 } from "./github/comments.ts";
+import { getCommentedCode } from "./github/code.ts";
 import { verifyGitHubSignature } from "./github/signature.ts";
 import { forwardCommentToLlm } from "./llm/forward.ts";
 
@@ -53,7 +54,7 @@ export function createWebhookHandler(
   config: WebhookConfig,
 ): (request: Request) => Promise<Response> {
   const secret = config.secret;
-  const llmUrl = config.llmUrl.replace(/\/+$/, "");
+  const llmUrl = config.llmUrl.replace(/\\/+$/, "");
   const path = config.path ?? "/";
   const maxBodyBytes = config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
 
@@ -144,13 +145,31 @@ export function createWebhookHandler(
       const commentEvent = event as CommentEvent;
       logCommentEvent(commentEvent, delivery, payload);
 
+      const comment = isObject(payload.comment) ? payload.comment : {};
+      const commentBody = stringValue(comment.body) ?? "";
+
+      if (!commentBody.trim()) {
+        return json({ ok: true, event, forwarded: false, reason: "empty_comment" });
+      }
+
       try {
-        const llmResponse = await forwardCommentToLlm(
-          llmUrl,
-          commentEvent,
-          delivery,
-          payload,
-        );
+        const code = await getCommentedCode(commentEvent, payload);
+
+        if (!code) {
+          console.warn(JSON.stringify({
+            type: "github.webhook.code_context_missing",
+            event,
+            delivery,
+          }));
+          return json({
+            ok: true,
+            event,
+            forwarded: false,
+            reason: "code_context_missing",
+          });
+        }
+
+        const llmResponse = await forwardCommentToLlm(llmUrl, code, commentBody);
 
         if (!llmResponse.ok) {
           console.error(JSON.stringify({
@@ -172,12 +191,12 @@ export function createWebhookHandler(
         return json({ ok: true, event, forwarded: true });
       } catch (error) {
         console.error(JSON.stringify({
-          type: "github.webhook.llm_forward_error",
+          type: "github.webhook.processing_error",
           event,
           delivery,
           error: error instanceof Error ? error.message : "unknown",
         }));
-        return json({ error: "llm_forward_error" }, 502);
+        return json({ error: "processing_error" }, 502);
       }
     }
 

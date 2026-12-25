@@ -3,7 +3,6 @@ import type { CommentEvent, JsonObject } from "../types.ts";
 export const COMMENT_EVENTS = new Set<CommentEvent>([
   "commit_comment",
   "pull_request_review_comment",
-  "issue_comment",
 ]);
 
 export function isObject(value: unknown): value is JsonObject {

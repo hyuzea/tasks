@@ -97,6 +97,7 @@ function logCommentEvent(
     sender: stringValue(sender.login) ?? "unknown",
     commentId: numberValue(comment.id),
     commentUrl: stringValue(comment.html_url),
+    commentBody: stringValue(comment.body),
     commitId:
       stringValue(payload.commit_id) ??
       stringValue(comment.commit_id),

@@ -108,7 +108,7 @@ function logCommentEvent(
     updatedAt: stringValue(comment.updated_at),
   };
 
-  // Do not log comment bodies, webhook secrets, or the raw payload.
+  // Comment text is logged for debugging; never log webhook secrets or the raw payload.
   console.log(JSON.stringify(record));
 }
 

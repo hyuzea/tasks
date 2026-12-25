@@ -215,15 +215,8 @@ if (import.meta.main) {
     process.exit(1);
   }
 
-  const port = Number(Bun.env.PORT ?? "3000");
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    console.error("PORT must be an integer between 1 and 65535");
-    process.exit(1);
-  }
-
   const path = Bun.env.GITHUB_WEBHOOK_PATH ?? "/";
   const server = Bun.serve({
-    port,
     fetch: createWebhookHandler({ secret, path }),
   });
 

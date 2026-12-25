@@ -217,6 +217,7 @@ if (import.meta.main) {
 
   const path = Bun.env.GITHUB_WEBHOOK_PATH ?? "/";
   const server = Bun.serve({
+    port: 5170,
     fetch: createWebhookHandler({ secret, path }),
   });
 

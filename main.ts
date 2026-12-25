@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 type JsonObject = Record<string, unknown>;
 
-type CommentEvent = "commit_comment" | "pull_request_review_comment";
+type CommentEvent = "commit_comment" | "pull_request_review_comment" | "issue_comment";
 
 interface WebhookConfig {
   secret: string;
@@ -13,6 +13,7 @@ interface WebhookConfig {
 const COMMENT_EVENTS = new Set<CommentEvent>([
   "commit_comment",
   "pull_request_review_comment",
+  "issue_comment",
 ]);
 
 const DEFAULT_MAX_BODY_BYTES = 1_048_576;

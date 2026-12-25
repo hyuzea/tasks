@@ -54,7 +54,7 @@ export function createWebhookHandler(
   config: WebhookConfig,
 ): (request: Request) => Promise<Response> {
   const secret = config.secret;
-  const llmUrl = config.llmUrl.replace(/\\/+$/, "");
+  const llmUrl = config.llmUrl.replace(/\/+$/, "");
   const path = config.path ?? "/";
   const maxBodyBytes = config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
 

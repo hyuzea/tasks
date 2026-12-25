@@ -6,6 +6,7 @@ type CommentEvent = "commit_comment" | "pull_request_review_comment" | "issue_co
 
 interface WebhookConfig {
   secret: string;
+  llmUrl: string;
   path?: string;
   maxBodyBytes?: number;
 }
@@ -111,12 +112,77 @@ function logCommentEvent(
   console.log(JSON.stringify(record));
 }
 
+async function forwardCommentToLlm(
+  llmUrl: string,
+  event: CommentEvent,
+  delivery: string,
+  payload: JsonObject,
+): Promise<Response> {
+  const repository = isObject(payload.repository) ? payload.repository : {};
+  const sender = isObject(payload.sender) ? payload.sender : {};
+  const comment = isObject(payload.comment) ? payload.comment : {};
+  const action = stringValue(payload.action) ?? "unknown";
+  const repositoryName = stringValue(repository.full_name) ?? "unknown";
+  const senderLogin = stringValue(sender.login) ?? "unknown";
+  const commentBody = stringValue(comment.body) ?? "";
+
+  const context = [
+    `GitHub event: ${event}`,
+    `Action: ${action}`,
+    `Repository: ${repositoryName}`,
+    `Sender: ${senderLogin}`,
+    `Comment URL: ${stringValue(comment.html_url) ?? "unknown"}`,
+    `Commit: ${stringValue(payload.commit_id) ?? stringValue(comment.commit_id) ?? "unknown"}`,
+    `Path: ${stringValue(comment.path) ?? "unknown"}`,
+    `Line: ${numberValue(comment.line) ?? "unknown"}`,
+    "",
+    "Comment:",
+    commentBody,
+  ].join("\n");
+
+  const endpoint = llmUrl.replace(/\/+$/, "") + "/chat/completion";
+
+  return fetch(endpoint, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-github-delivery": delivery,
+      "x-github-event": event,
+    },
+    body: JSON.stringify({
+      messages: [{ role: "user", content: context }],
+      metadata: {
+        source: "github",
+        event,
+        action,
+        delivery,
+        repository: repositoryName,
+        repositoryId: numberValue(repository.id),
+        sender: senderLogin,
+        commentId: numberValue(comment.id),
+        commentUrl: stringValue(comment.html_url),
+        commitId: stringValue(payload.commit_id) ?? stringValue(comment.commit_id),
+        path: stringValue(comment.path),
+        line: numberValue(comment.line),
+      },
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+}
+
 export function createWebhookHandler(config: WebhookConfig): (request: Request) => Promise<Response> {
   const secret = config.secret;
+  const llmUrl = config.llmUrl.replace(/\/+$/, "");
   const path = config.path ?? "/webhook";
   const maxBodyBytes = config.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
 
   if (!secret) throw new Error("GITHUB_WEBHOOK_SECRET is required");
+  if (!llmUrl) throw new Error("LLM_URL is required");
+  try {
+    new URL(llmUrl);
+  } catch {
+    throw new Error("LLM_URL must be an absolute URL");
+  }
   if (!path.startsWith("/")) throw new Error("Webhook path must start with '/'");
   if (!Number.isSafeInteger(maxBodyBytes) || maxBodyBytes < 1) {
     throw new Error("maxBodyBytes must be a positive safe integer");
@@ -192,8 +258,39 @@ export function createWebhookHandler(config: WebhookConfig): (request: Request) 
     }
 
     if (COMMENT_EVENTS.has(event as CommentEvent)) {
-      logCommentEvent(event as CommentEvent, delivery, payload);
-      return json({ ok: true, event, action: stringValue(payload.action) });
+      const commentEvent = event as CommentEvent;
+      logCommentEvent(commentEvent, delivery, payload);
+
+      try {
+        const llmResponse = await forwardCommentToLlm(llmUrl, commentEvent, delivery, payload);
+
+        if (!llmResponse.ok) {
+          console.error(JSON.stringify({
+            type: "github.webhook.llm_forward_failed",
+            event,
+            delivery,
+            status: llmResponse.status,
+          }));
+          return json({ error: "llm_forward_failed" }, 502);
+        }
+
+        console.log(JSON.stringify({
+          type: "github.webhook.llm_forwarded",
+          event,
+          delivery,
+          status: llmResponse.status,
+        }));
+
+        return json({ ok: true, event, forwarded: true });
+      } catch (error) {
+        console.error(JSON.stringify({
+          type: "github.webhook.llm_forward_error",
+          event,
+          delivery,
+          error: error instanceof Error ? error.message : "unknown",
+        }));
+        return json({ error: "llm_forward_error" }, 502);
+      }
     }
 
     // The endpoint can receive other GitHub events without failing delivery.
@@ -212,14 +309,20 @@ export function createWebhookHandler(config: WebhookConfig): (request: Request) 
 
 if (import.meta.main) {
   const secret = Bun.env.GITHUB_WEBHOOK_SECRET;
+  const llmUrl = Bun.env.LLM_URL;
+
   if (!secret) {
     console.error("Missing required environment variable: GITHUB_WEBHOOK_SECRET");
+    process.exit(1);
+  }
+  if (!llmUrl) {
+    console.error("Missing required environment variable: LLM_URL");
     process.exit(1);
   }
 
   const path = Bun.env.GITHUB_WEBHOOK_PATH ?? "/";
   const server = Bun.serve({
-    fetch: createWebhookHandler({ secret, path }),
+    fetch: createWebhookHandler({ secret, llmUrl, path }),
   });
 
   console.log(`GitHub webhook listening at http://localhost:${server.port}${path}`);

@@ -3,7 +3,7 @@ export async function forwardCommentToLlm(
   code: string,
   comment: string,
 ): Promise<Response> {
-  const endpoint = llmUrl.replace(/\\/+$/, "") + "/chat/completion";
+  const endpoint = llmUrl.replace(/\/+$/, "") + "/chat/completion";
 
   return fetch(endpoint, {
     method: "POST",
